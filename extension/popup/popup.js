@@ -19,7 +19,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const imgCopyLinkBtn = document.getElementById('img-copy-link-btn');
 
   let currentUrl = '';
+  let currentTabId = null;
   let pendingImageUrl = null;  // 检测到地址栏是图片时存 URL，等用户点上传
+  let mdTargetUrl = '';        // 检测到地址栏是 Markdown 时存 URL，等用户点渲染
 
   // ====== 配置（storage 优先，fallback 到 config.js 默认值）======
   const DEFAULTS = window.QR_CONFIG || { BASE_URL: '', AUTH_TOKEN: '' };
@@ -205,7 +207,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // ====== Tab 1: 链接（原逻辑） ======
   // 检测当前 tab URL 是不是图片 URL
   const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg', '.avif'];
-  const PAGE_EXTS = ['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.jsx', '.tsx', '.vue', '.md', '.txt', '/'];
 
   // 通过 URL 后缀快速判断（不发请求）
   function isImageUrlByExt(url) {
@@ -216,24 +217,101 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch { return false; }
   }
 
-  // 明显是网页的 URL（无需 HEAD 验证，省请求）
-  function isObviousPageUrl(url) {
-    try {
-      const u = new URL(url);
-      const path = u.pathname.toLowerCase();
-      return PAGE_EXTS.some(ext => path.endsWith(ext));
-    } catch { return false; }
+  // ====== Markdown 识别 ======
+  const MD_EXTS = ['.md', '.markdown', '.mdown', '.mkd'];
+  const PROBE_TIMEOUT_MS = 5000;  // 探测超时，避免慢服务器拖住 popup
+
+  function pathOf(url) {
+    try { return new URL(url).pathname.toLowerCase(); } catch { return ''; }
   }
 
-  // 通过 HEAD 请求确认 Content-Type 是否为图片
-  async function isImageUrlByHead(url) {
-    try {
-      const resp = await fetch(url, { method: 'HEAD', redirect: 'follow' });
-      if (!resp.ok) return false;
-      const ct = resp.headers.get('Content-Type') || '';
-      return ct.toLowerCase().startsWith('image/');
-    } catch { return false; }
+  function isMdUrlByExt(url) {
+    const p = pathOf(url);
+    return MD_EXTS.some(ext => p.endsWith(ext));
   }
+
+  // looksLikeMarkdown 判断文本是否像 Markdown（避免误报：普通特征 ≥2 种才认定；
+  // 代码块围栏在纯文本里几乎不出现，单独命中即可认定；HTML 开头的内容直接排除）
+  function looksLikeMarkdown(text) {
+    if (!text || text.length < 30) return false;
+    if (/<(!doctype|html|head|body)[\s>]/i.test(text.slice(0, 512))) return false;
+    if (/^```/m.test(text)) return true;
+    const signals = [
+      /^#{1,6}\s+\S/m,        // 标题
+      /^[ \t]*[-*+]\s+\S/m,   // 无序列表
+      /^[ \t]*\d+\.\s+\S/m,   // 有序列表
+      /\[[^\]]+\]\([^)]+\)/,  // 链接
+      /^[ \t]*>[ \t]+\S/m,    // 引用
+      /\*\*[^*\n]+\*\*/,      // 加粗
+      /^\|.+\|/m,             // 表格
+    ];
+    let n = 0;
+    for (const re of signals) {
+      if (re.test(text)) n++;
+      if (n >= 2) return true;
+    }
+    return false;
+  }
+
+  // 只取响应前 8KB，避免大文件全量下载
+  async function sniffTextHead(url) {
+    const resp = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    });
+    if (!resp.ok) return '';
+    if (resp.body && resp.body.getReader) {
+      const reader = resp.body.getReader();
+      const { value } = await reader.read();
+      try { await reader.cancel(); } catch {}
+      return new TextDecoder('utf-8').decode(value || new Uint8Array());
+    }
+    return (await resp.text()).slice(0, 8192);
+  }
+
+  // 探测地址类型：不管后缀，只要响应 Content-Type 是 Markdown 就识别；
+  // text/plain 再嗅探内容；HEAD 被拒/失败时兜底 GET 嗅探一小段
+  async function probeUrlKind(url) {
+    try {
+      const resp = await fetch(url, {
+        method: 'HEAD',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+      });
+      if (resp.ok) {
+        const ct = (resp.headers.get('Content-Type') || '').toLowerCase();
+        if (ct.startsWith('image/')) return 'image';
+        if (ct.includes('markdown')) return 'markdown';
+        if (ct.includes('text/plain')) {
+          return looksLikeMarkdown(await sniffTextHead(url)) ? 'markdown' : null;
+        }
+        if (ct.includes('text/html') || ct.includes('xml')) return null;  // 网页，不用嗅探
+        return null;
+      }
+    } catch {}
+    // HEAD 失败（405/403/超时等）→ 兜底嗅探内容
+    try {
+      if (looksLikeMarkdown(await sniffTextHead(url))) return 'markdown';
+    } catch {}
+    return null;
+  }
+
+  // ====== Markdown 渲染横幅 ======
+  const mdBanner = document.getElementById('md-banner');
+  const mdRenderBtn = document.getElementById('md-render-btn');
+
+  function showMarkdownBanner(url) {
+    mdTargetUrl = url;
+    mdBanner.style.display = 'flex';
+  }
+
+  mdRenderBtn.addEventListener('click', () => {
+    if (!mdTargetUrl) return;
+    const viewerUrl = chrome.runtime.getURL('markdown/viewer.html')
+      + '?url=' + encodeURIComponent(mdTargetUrl)
+      + '&tabId=' + (currentTabId || '');
+    chrome.tabs.create({ url: viewerUrl });
+  });
 
   // 检测到图片 URL，直接抓图 + 上传 + 出二维码（全自动，无需用户点按钮）
   function offerImageFromUrl(url) {
@@ -268,7 +346,17 @@ document.addEventListener('DOMContentLoaded', () => {
       qrLoading.textContent = '无法获取标签页信息';
       return;
     }
-    currentUrl = tabs[0].url || '';
+    let tabUrl = tabs[0].url || '';   // 原始地址（localhost 替换只影响二维码，不影响检测）
+    currentTabId = tabs[0].id || null;
+
+    // 调试/自动化测试参数：?_testUrl=<url> 模拟"当前标签页地址"，不影响正常使用
+    const testUrl = new URLSearchParams(location.search).get('_testUrl');
+    if (testUrl) {
+      tabUrl = testUrl;
+      currentTabId = null;
+    }
+
+    currentUrl = tabUrl;
     urlInput.value = currentUrl;
     if (!currentUrl) {
       qrLoading.textContent = '无法获取当前页面 URL';
@@ -278,35 +366,32 @@ document.addEventListener('DOMContentLoaded', () => {
     // 默认先在链接 Tab 生成 URL 二维码（保持原行为）
     generateQR(currentUrl, qrImg, qrLoading);
 
-    // localhost → 局域网 IP 自动转换
+    // localhost → 局域网 IP 自动转换（只为二维码能被手机访问；检测/抓取仍用原始地址）
     if (isLocalhostUrl(currentUrl)) {
       const lanIp = await getLanIp();
       const replaced = replaceLocalhost(currentUrl, lanIp);
       if (replaced && replaced !== currentUrl) {
-        // 自动替换 URL + 重新生成二维码
         currentUrl = replaced;
         urlInput.value = replaced;
         generateQR(replaced, qrImg, qrLoading);
       }
     }
 
-    // 检测是不是图片 URL
-    // 分级：明显图片后缀 → 立即识别；明显网页 → 跳过；其他 → HEAD 验证
+    // 检测当前地址是图片还是 Markdown：后缀直接命中的不发请求；
+    // 其余全走 Content-Type 探测（响应是 markdown 就识别，text/plain 嗅探内容）
     try {
-      let detected = false;
-      if (isImageUrlByExt(currentUrl)) {
-        detected = true;  // 明显是图片，直接切
-      } else if (!isObviousPageUrl(currentUrl)) {
-        // 既不像图片也不像网页（API URL、无后缀等），HEAD 验证 Content-Type
-        detected = await isImageUrlByHead(currentUrl);
-      }
-
-      if (detected) {
-        offerImageFromUrl(currentUrl);
+      if (isMdUrlByExt(tabUrl)) {
+        showMarkdownBanner(tabUrl);
+      } else if (isImageUrlByExt(tabUrl)) {
+        offerImageFromUrl(tabUrl);
+      } else {
+        const kind = await probeUrlKind(tabUrl);
+        if (kind === 'image') offerImageFromUrl(tabUrl);
+        else if (kind === 'markdown') showMarkdownBanner(tabUrl);
       }
     } catch (e) {
       // 检测失败不影响默认行为
-      console.log('image URL detection failed:', e);
+      console.log('URL type detection failed:', e);
     }
   });
 

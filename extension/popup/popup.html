@@ -26,6 +26,11 @@
                placeholder="输入链接或文本，按回车生成二维码"
                autocomplete="off" spellcheck="false" />
       </div>
+      <!-- Markdown 检测横幅：识别到当前地址是 Markdown 时显示 -->
+      <div class="md-banner" id="md-banner" style="display:none;">
+        <span class="md-banner-text">📝 识别到 Markdown 内容</span>
+        <button class="md-render-btn" id="md-render-btn">📖 渲染查看</button>
+      </div>
       <div class="qr-section" id="qr-section">
         <div class="qr-placeholder" id="qr-loading">生成二维码中...</div>
         <img id="qr-img" class="qr-img" alt="QR Code" style="display:none;">

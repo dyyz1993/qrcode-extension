@@ -35,3 +35,8 @@ server/.env
 
 # Dependencies (vendored, not downloaded)
 # lib/ is vendored, not gitignored
+
+# 扩展自动化测试
+test/node_modules/
+test/output/
+package-lock.json

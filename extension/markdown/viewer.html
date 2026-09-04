@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Markdown 渲染</title>
+  <link rel="stylesheet" href="../lib/hljs-github.min.css">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-wrap">
+      <span class="doc-icon">📄</span>
+      <span class="doc-title" id="doc-title">加载中...</span>
+    </div>
+    <div class="actions">
+      <button class="action-btn" id="copy-btn" title="复制 Markdown 原文">📋 复制原文</button>
+      <a class="action-btn" id="source-link" href="#" target="_blank" rel="noopener noreferrer" title="打开原始地址">🔗 原文</a>
+    </div>
+  </header>
+
+  <div class="meta-bar">
+    <span class="meta-url" id="meta-url"></span>
+    <span class="meta-count" id="meta-count"></span>
+  </div>
+
+  <div class="notice" id="notice" style="display:none;"></div>
+
+  <main class="markdown-body" id="content"></main>
+
+  <script src="../lib/marked.min.js"></script>
+  <script src="../lib/purify.min.js"></script>
+  <script src="../lib/highlight.min.js"></script>
+  <script src="../lib/toc.js"></script>
+  <script src="viewer.js"></script>
+</body>
+</html>

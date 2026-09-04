@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "QR Code Tool",
-  "version": "1.3.2",
-  "description": "二维码生成与解析工具 - 支持文本/图片转短链二维码、右键解析图片中的二维码",
+  "version": "1.5.0",
+  "description": "二维码生成与解析工具 - 短链/文件传输、Markdown/JSON 页面内自动渲染、右键解析二维码",
   "permissions": [
     "contextMenus",
     "activeTab",
+    "tabs",
     "storage",
     "scripting"
   ],
@@ -19,6 +20,20 @@
     "matches": ["<all_urls>"],
     "js": ["content.js"],
     "run_at": "document_start"
+  }, {
+    "matches": ["<all_urls>"],
+    "js": ["content-md.js"],
+    "run_at": "document_end"
+  }],
+  "web_accessible_resources": [{
+    "resources": [
+      "md-auto.js",
+      "lib/marked.min.js",
+      "lib/purify.min.js",
+      "lib/highlight.min.js",
+      "lib/toc.js"
+    ],
+    "matches": ["<all_urls>"]
   }],
   "action": {
     "default_popup": "popup/popup.html",

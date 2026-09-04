@@ -1,0 +1,11 @@
+{
+  "name": "qrcode-extension-tests",
+  "private": true,
+  "description": "Markdown 检测与渲染功能的 Chromium 自动化测试",
+  "scripts": {
+    "test": "node md-feature.test.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}
