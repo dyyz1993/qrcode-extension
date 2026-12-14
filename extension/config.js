@@ -6,7 +6,7 @@
     // 短链服务的根地址（不要带末尾斜杠）
     BASE_URL: 'https://qrcode.shanbox.19930810.xyz:8443',
     // 鉴权 token，必须与服务端 AUTH_TOKEN 一致
-    AUTH_TOKEN: 'qrcode-extension-token-2024'
+    AUTH_TOKEN: 'HIn0Un11WTA4NoJwrVLxYM9JwUbBEO'
   };
   if (typeof window !== 'undefined') window.QR_CONFIG = config;
   if (typeof self !== 'undefined') self.QR_CONFIG = config;

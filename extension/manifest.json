@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QR Code Tool",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "二维码生成与解析工具 - 短链/文件传输、Markdown/JSON 页面内自动渲染、右键解析二维码",
   "permissions": [
     "contextMenus",

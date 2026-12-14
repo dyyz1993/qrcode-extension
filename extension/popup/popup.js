@@ -527,7 +527,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ====== Tab 3: 图片上传 ======
   // （DOM 引用已提前到文件顶部，因为 detect 逻辑也要用）
 
-  const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
+  const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // 20MB（与服务端上限一致）
   let currentImageFile = null;
 
   function setImgStatus(text, type) {
@@ -548,7 +548,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (file.size > MAX_IMAGE_SIZE) {
-      setImgStatus('⚠️ 图片过大（上限 5MB），当前 ' + (file.size / 1024 / 1024).toFixed(1) + 'MB', 'error');
+      setImgStatus('⚠️ 图片过大（上限 20MB），当前 ' + (file.size / 1024 / 1024).toFixed(1) + 'MB', 'error');
       return;
     }
     currentImageFile = file;
@@ -637,7 +637,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!imgResp.ok) throw new Error('图片获取失败 HTTP ' + imgResp.status);
         blob = await imgResp.blob();
         if (blob.size > MAX_IMAGE_SIZE) {
-          throw new Error('图片过大 ' + (blob.size/1024/1024).toFixed(1) + 'MB（上限 5MB）');
+          throw new Error('图片过大 ' + (blob.size/1024/1024).toFixed(1) + 'MB（上限 20MB）');
         }
         // 从 URL 推文件名
         try {

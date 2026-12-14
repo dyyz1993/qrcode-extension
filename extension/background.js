@@ -227,8 +227,8 @@ async function handleUploadImage(imageUrl, tab) {
       return;
     }
     const blob = await imgResp.blob();
-    if (blob.size > 5 * 1024 * 1024) {
-      showResult(tab, { type: 'error', content: '图片过大（上限 5MB），当前 ' + (blob.size / 1024 / 1024).toFixed(1) + 'MB' });
+    if (blob.size > 20 * 1024 * 1024) {
+      showResult(tab, { type: 'error', content: '图片过大（上限 20MB），当前 ' + (blob.size / 1024 / 1024).toFixed(1) + 'MB' });
       return;
     }
 

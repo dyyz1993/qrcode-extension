@@ -9,7 +9,7 @@ module.exports = {
     cwd: '/root/qrcode-server',
     env: {
       PORT: '3031',
-      AUTH_TOKEN: process.env.AUTH_TOKEN || 'qrcode-extension-token-2024',
+      AUTH_TOKEN: process.env.AUTH_TOKEN || 'HIn0Un11WTA4NoJwrVLxYM9JwUbBEO',
       BASE_URL: 'https://qrcode.shanbox.19930810.xyz:8443',
       DATA_DIR: '/root/qrcode-server/data'
     },

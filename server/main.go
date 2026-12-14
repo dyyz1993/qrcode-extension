@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -224,7 +225,7 @@ func clientIP(r *http.Request) string {
 // ===== 路由处理 =====
 
 const maxContentLen = 64 * 1024    // 文本上限 64KB
-const maxImageSize = 5 * 1024 * 1024 // 图片上限 5MB
+const maxImageSize = 20 * 1024 * 1024 // 图片上限 20MB（海报/手机原图场景）
 const imageRateLimit = 5            // 图片上传每 IP 每分钟 5 次（省磁盘）
 const maxFileSize = 200 * 1024 * 1024 // 通用文件上限 200MB
 const fileRateLimit = 3              // 文件上传每 IP 每分钟 3 次（更省磁盘）
@@ -488,15 +489,17 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	ip := clientIP(r)
 
-	// 鉴权
+	// 鉴权（拒绝路径先读掉 body 再回 401：提前断连会让 nginx 写管道断裂报 502，客户端只能看到 backend unreachable）
 	if authToken != "" {
 		if r.Header.Get("X-Auth-Token") != authToken {
+			io.Copy(io.Discard, io.LimitReader(r.Body, 256<<20))
 			writeJSON(w, 401, map[string]any{"error": "unauthorized"})
 			return
 		}
 	}
 
 	if r.Method != http.MethodPost {
+		io.Copy(io.Discard, io.LimitReader(r.Body, 256<<20))
 		writeJSON(w, 405, map[string]any{"error": "method_not_allowed"})
 		return
 	}
@@ -508,26 +511,31 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	var maxSize int64
 	var rateName string
-	if isFile {
-		maxSize = maxFileSize
-		rateName = "文件"
-		if !fileRateAllow(ip) {
-			writeJSON(w, 429, map[string]any{"error": "rate_limited", "message": "上传太频繁，请稍后再试"})
-			return
+		if isFile {
+			maxSize = maxFileSize
+			rateName = "文件"
+			if !fileRateAllow(ip) {
+				io.Copy(io.Discard, io.LimitReader(r.Body, 256<<20))
+				writeJSON(w, 429, map[string]any{"error": "rate_limited", "message": "上传太频繁，请稍后再试"})
+				return
+			}
+		} else {
+			maxSize = maxImageSize
+			rateName = "图片"
+			if !imageRateAllow(ip) {
+				io.Copy(io.Discard, io.LimitReader(r.Body, 256<<20))
+				writeJSON(w, 429, map[string]any{"error": "rate_limited", "message": "上传太频繁，请稍后再试"})
+				return
+			}
 		}
-	} else {
-		maxSize = maxImageSize
-		rateName = "图片"
-		if !imageRateAllow(ip) {
-			writeJSON(w, 429, map[string]any{"error": "rate_limited", "message": "上传太频繁，请稍后再试"})
-			return
-		}
-	}
 
-	// 限制整体请求体大小
+	// 限制整体请求体大小（保留底层引用：拒绝路径要把剩余 body 读完再断，
+	// 否则提前断连会让 nginx 写管道断裂报 502，客户端只能看到 backend unreachable）
+	origBody := r.Body
 	r.Body = http.MaxBytesReader(w, r.Body, maxSize+1024)
 	// ParseMultipartForm 的 maxMemory 是内存缓冲上限，超过部分会写临时文件
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		io.Copy(io.Discard, io.LimitReader(origBody, 256<<20))
 		writeJSON(w, 400, map[string]any{"error": "parse_failed", "message": rateName + "解析失败或过大（上限 " + humanSize(maxSize) + "）：" + err.Error()})
 		return
 	}
@@ -730,12 +738,65 @@ func handleFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	// 强制下载（attachment），文件名按 RFC 5987 编码支持中文
+	// 音视频走在线播放落地页（<video>/<audio> 拉流用 ?raw=1，下载按钮用 ?dl=1）
+	if isPlayableMIME(link.MIME) && r.URL.Query().Get("raw") != "1" && r.URL.Query().Get("dl") != "1" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(mediaPage(link.Filename, link.MIME, link.Size, code)))
+		return
+	}
+
 	w.Header().Set("Content-Type", link.MIME)
+	if r.URL.Query().Get("raw") == "1" {
+		// inline 流：不设 attachment；ServeContent 原生支持 Range，手机拖进度条才不会从头缓冲
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.ServeContent(w, r, link.Filename, link.Created, f)
+		return
+	}
+
+	// 强制下载（attachment），文件名按 RFC 5987 编码支持中文
 	w.Header().Set("Content-Disposition", contentDisposition(link.Filename))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", link.Size))
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	io.Copy(w, f)
+}
+
+// isPlayableMIME 判断是否走在线播放落地页（浏览器原生能播的类型）
+func isPlayableMIME(mime string) bool {
+	return strings.HasPrefix(mime, "video/") || strings.HasPrefix(mime, "audio/")
+}
+
+// mediaPage 音视频落地页：在线播放 + 保存按钮（移动端优先）
+func mediaPage(filename, mime string, size int64, code string) string {
+	mediaTag := `<video controls playsinline preload="metadata" src="/f/` + code + `?raw=1" style="width:100%;border-radius:10px;background:#000;max-height:70vh"></video>`
+	if strings.HasPrefix(mime, "audio/") {
+		mediaTag = `<audio controls preload="metadata" src="/f/` + code + `?raw=1" style="width:100%;margin:10px 0"></audio>`
+	}
+	return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>扫码内容</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f5f5f7;color:#1a1a1a;padding:20px;min-height:100vh}
+.wrap{max-width:640px;margin:0 auto;background:#fff;border-radius:16px;padding:20px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+h1{font-size:17px;word-break:break-all;line-height:1.4}
+.meta{font-size:13px;color:#86868b;margin:8px 0 14px}
+.btn{display:block;text-align:center;background:#0a84ff;color:#fff;text-decoration:none;font-size:16px;font-weight:600;padding:13px;border-radius:12px;margin-top:14px}
+.hint{font-size:12px;color:#86868b;margin-top:12px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>` + html.EscapeString(filename) + `</h1>
+  <div class="meta">` + humanSize(size) + ` · ` + html.EscapeString(mime) + ` · 内容保留 7 天</div>
+  ` + mediaTag + `
+  <a class="btn" href="/f/` + code + `?dl=1">保存到手机</a>
+  <div class="hint">若无法在线播放（如 MKV、AVI 等格式），请点上方按钮下载后观看。</div>
+</div>
+</body>
+</html>`
 }
 
 // GET /s/:code -> 返回展示页面
@@ -943,6 +1004,24 @@ func viewFilePage(code, filename, mime string, size int64, created time.Time) st
 		"'", "&#39;",
 	).Replace(displayName)
 	fileURL := "/f/" + code
+	// 音视频内嵌在线播放器（流走 ?raw=1 支持 Range 拖进度），下载按钮改指 ?dl=1 保证强下载
+	isMedia := isPlayableMIME(mime)
+	var mediaBlock, btnLabel, warnText string
+	if isMedia {
+		if strings.HasPrefix(mime, "video/") {
+			mediaBlock = `<video controls playsinline preload="metadata" src="` + fileURL + `?raw=1" style="width:100%;border-radius:14px;background:#000;margin-bottom:16px;max-height:70vh"></video>`
+		} else {
+			mediaBlock = `<audio controls preload="metadata" src="` + fileURL + `?raw=1" style="width:100%;margin-bottom:16px"></audio>`
+		}
+		btnLabel = "⬇️ 保存到手机"
+		warnText = "若无法在线播放（如 MKV、AVI 等格式），点上方按钮下载后观看。"
+	} else {
+		btnLabel = "⬇️ 下载文件"
+		warnText = "⚠️ 仅下载来自可信来源的文件。手机浏览器点上面按钮会开始下载，下载完成后点击文件即可使用。"
+	}
+	if isMedia {
+		fileURL += "?dl=1"
+	}
 	return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -980,8 +1059,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
       <div class="sub">` + sizeStr + ` · ` + mime + `</div>
     </div>
   </div>
-  <a class="btn" href="` + fileURL + `" download>⬇️ 下载文件</a>
-  <div class="warn">⚠️ 仅下载来自可信来源的文件。手机浏览器点上面按钮会开始下载，下载完成后点击文件即可使用。</div>
+  ` + mediaBlock + `
+  <a class="btn" href="` + fileURL + `" download>` + btnLabel + `</a>
+  <div class="warn">` + warnText + `</div>
   <div class="foot">生成于 ` + createdStr + ` · 7 天后过期</div>
 </div>
 </body>
